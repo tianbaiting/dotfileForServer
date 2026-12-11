@@ -1,0 +1,29 @@
+# yazi on servers: everything opens in the terminal (no desktop openers).
+
+[opener]
+nvim = [
+  { run = "nvim %s", block = true, desc = "Neovim", for = "unix" },
+]
+fancy_cat = [
+  { run = "fancy-cat %s", block = true, desc = "fancy-cat (PDF, kitty graphics)", for = "unix" },
+]
+
+[open]
+prepend_rules = [
+  { mime = "application/pdf", use = [ "fancy_cat", "nvim" ] },
+  { url = "*.pdf", use = [ "fancy_cat", "nvim" ] },
+  # [EN] Text and structured source files always open in the terminal editor / [CN] 文本与结构化源码始终用终端编辑器打开
+  { mime = "text/*", use = [ "nvim" ] },
+  { mime = "application/{json,ndjson,javascript,xml,x-yaml,yaml,wine-extension-ini}", use = [ "nvim" ] },
+  { mime = "inode/empty", use = [ "nvim" ] },
+]
+
+[[plugin.prepend_fetchers]]
+id = "git"
+url = "*"
+run = "git"
+
+[[plugin.prepend_fetchers]]
+id = "git"
+url = "*/"
+run = "git"

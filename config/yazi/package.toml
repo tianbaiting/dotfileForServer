@@ -1,0 +1,7 @@
+[[plugin.deps]]
+use = "yazi-rs/plugins:git"
+rev = "=cbc4450a6c238114362e3c2fbca355166c2a2202"
+hash = "bad7010cfe195cdf74d5cce1919390dd"
+
+[flavor]
+deps = []

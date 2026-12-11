@@ -1,0 +1,4 @@
+# Written by tools at runtime
+config/nvim/lazy-lock.json
+config/yazi/plugins/
+config/yazi/flavors/

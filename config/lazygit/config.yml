@@ -1,0 +1,25 @@
+os:
+  edit: 'nvim -- {{filename}}'
+  editAtLine: 'nvim +{{line}} -- {{filename}}'
+  # 让 lazygit 在调用编辑器前挂起 TUI（nvim 是终端编辑器）
+  editInTerminal: true
+  openDirInEditor: 'nvim -- {{dir}}'
+
+git:
+  paging:
+    # difftastic 作为主视图 diff 渲染器（自带左右对照的结构级差异）
+    externalDiffCommand: 'difft --color=always'
+
+customCommands:
+  # yazi 是全屏 TUI，必须用 subprocess 让它接管终端
+  # files 面板用 SelectedFile；commit 文件列表里只有 SelectedCommitFile
+  - key: 'Y'
+    context: 'files'
+    description: 'Reveal selected file in Yazi'
+    command: 'yazi {{.SelectedFile.Name | quote}}'
+    subprocess: true
+  - key: 'Y'
+    context: 'commitFiles'
+    description: 'Reveal selected file in Yazi'
+    command: 'yazi {{.SelectedCommitFile.Name | quote}}'
+    subprocess: true
