@@ -18,12 +18,13 @@ prepend_rules = [
   { mime = "inode/empty", use = [ "nvim" ] },
 ]
 
+# yazi >= 26: fetchers are keyed by `group` (was `id`).
 [[plugin.prepend_fetchers]]
-id = "git"
 url = "*"
 run = "git"
+group = "git"
 
 [[plugin.prepend_fetchers]]
-id = "git"
 url = "*/"
 run = "git"
+group = "git"
