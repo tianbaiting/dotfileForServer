@@ -16,14 +16,16 @@ Run single steps with `./install.sh <step>...`:
 
 | step  | what it does |
 |-------|--------------|
-| tools | static binaries into `~/.local/bin` (versions in `versions.env`); builds tmux, and tree-sitter with cargo if the prebuilt one needs a newer glibc |
+| tools | micromamba env `~/.local/env` from `env.yml` (conda-forge, glibc >= 2.17); links the tools into `~/.local/bin`, plus a static `kitten` |
 | zsh   | clones oh-my-zsh and the zsh plugins |
 | link  | symlinks `home/*` and `config/*`; existing files are moved to `*.bak.<time>` |
 | shell | interactive bash logins `exec zsh` (no `chsh`); scp/sftp/sshfs/batch stay in bash |
 | yazi  | `ya pkg install` (plugins pinned in `config/yazi/package.toml`) |
 | nvim  | headless LazyVim plugin sync and treesitter parsers |
 
-`JOBS` sets build parallelism (default 1: login nodes often cap processes).
+Only the linked tools go on PATH, not `~/.local/env/bin`, so the env does not shadow system compilers or Python.
+`./install.sh update` upgrades every package in the env; it is not part of the default run.
+`JOBS` sets treesitter parser build parallelism (default 1: login nodes often cap processes).
 Host-specific settings go in `~/.zshrc.local` and `~/.tmux.local.conf`.
 
 ## fancy-cat

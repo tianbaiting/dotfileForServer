@@ -3,19 +3,24 @@
 #
 #   ./install.sh            # everything: tools zsh link shell yazi nvim
 #   ./install.sh tools      # only some steps, in the given order
+#   ./install.sh update     # upgrade the conda-forge env (not in the default run)
 #
-# Env: PREFIX (default ~/.local), JOBS (parallel build jobs, default 1:
+# Env: PREFIX (default ~/.local), JOBS (parallel treesitter parser builds, default 1:
 #      login nodes often cap processes and parallel builds fail with EAGAIN).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="${PREFIX:-$HOME/.local}"
 BIN="$PREFIX/bin"
-SRC="$PREFIX/src"
+ENV_DIR="$PREFIX/env"                 # conda-forge env from env.yml
+export MAMBA_ROOT_PREFIX="$PREFIX/share/mamba"   # micromamba package cache
+LOGS="$PREFIX/share/dotfile-server/logs"
 JOBS="${JOBS:-1}"
 TS="$(date +%Y%m%d%H%M%S)"
-# shellcheck source=versions.env
-source "$REPO/versions.env"
+MICROMAMBA_VERSION=2.10.0-0
+KITTEN_VERSION=0.41.1   # keep equal to the kitty version on the desktop
+# Executables linked from the env into $BIN; the rest of env/bin stays off PATH.
+ENV_BINS=(zsh tmux nvim tree-sitter rg fd fzf yazi ya lazygit starship difft)
 export PATH="$BIN:$PATH"
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -23,122 +28,58 @@ warn() { printf '\033[1;33mWARN:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"; }
 
-fetch() { # <url> <dest>
-    [[ -s "$2" ]] && return 0
-    curl -fsSL --retry 3 --connect-timeout 20 -o "$2.part" "$1" && mv "$2.part" "$2"
+download() { # <url> <dest>: install an executable
+    curl -fsSL --retry 3 --connect-timeout 20 -o "$2.part" "$1" && chmod 755 "$2.part" && mv "$2.part" "$2"
 }
 
-# True if $BIN/<bin> runs and reports <version> (leading "v" ignored).
-installed_ok() { # <bin> <version>
-    local flag=--version
-    [[ $1 == tmux ]] && flag=-V
-    [[ -x "$BIN/$1" ]] && "$BIN/$1" "$flag" 2>/dev/null | grep -qF "${2#v}"
-}
-
-# Download a release asset and install the named executables from it.
-# A non-archive asset is installed as the first executable name.
-install_release() { # <version> <url> <bin>...
-    local ver=$1 url=$2; shift 2
-    if installed_ok "$1" "$ver"; then log "$1 $ver already installed"; return 0; fi
-    log "installing $* $ver"
-    local file="$SRC/$1-$ver-${url##*/}" tmp b found
-    fetch "$url" "$file"
-    tmp="$(mktemp -d "$SRC/.extract.XXXXXX")"
-    case "$file" in
-        *.tar.gz|*.tgz) tar xzf "$file" -C "$tmp" ;;
-        *.zip)          unzip -q "$file" -d "$tmp" ;;
-        *)              cp "$file" "$tmp/$1" ;;
-    esac
-    for b in "$@"; do
-        found="$(find "$tmp" -type f -name "$b" | head -n1)"
-        [[ -n "$found" ]] || die "$b not found in ${url##*/}"
-        install -m 755 "$found" "$BIN/$b"
-    done
-    rm -rf "$tmp"
-    installed_ok "$1" "$ver" || die "$1 $ver installed but does not run"
-}
-
-install_nvim() {
-    local dir="$PREFIX/opt/nvim-linux-x86_64"
-    if installed_ok nvim "$NVIM_VERSION"; then log "nvim $NVIM_VERSION already installed"; return 0; fi
-    log "installing nvim $NVIM_VERSION (neovim-releases, old-glibc build)"
-    local file="$SRC/nvim-$NVIM_VERSION-linux-x86_64.tar.gz"
-    fetch "https://github.com/neovim/neovim-releases/releases/download/$NVIM_VERSION/nvim-linux-x86_64.tar.gz" "$file"
-    rm -rf "$dir" && mkdir -p "$PREFIX/opt" && tar xzf "$file" -C "$PREFIX/opt"
-    ln -sfn "$dir/bin/nvim" "$BIN/nvim"
-    installed_ok nvim "$NVIM_VERSION" || die "nvim does not run"
-}
-
-install_tmux() {
-    if installed_ok tmux "$TMUX_VERSION"; then log "tmux $TMUX_VERSION already installed"; return 0; fi
-    need cc; need make; need pkg-config
-    command -v yacc >/dev/null || command -v bison >/dev/null || die "tmux needs yacc or bison"
-    local le="$PREFIX/opt/libevent-$LIBEVENT_VERSION" logs="$SRC/logs"
-    mkdir -p "$logs"
-    if [[ ! -f "$le/lib/libevent.a" ]]; then
-        log "building libevent $LIBEVENT_VERSION (static) -> $le"
-        fetch "https://github.com/libevent/libevent/releases/download/release-$LIBEVENT_VERSION/libevent-$LIBEVENT_VERSION.tar.gz" \
-              "$SRC/libevent-$LIBEVENT_VERSION.tar.gz"
-        (cd "$SRC" && rm -rf "libevent-$LIBEVENT_VERSION" && tar xzf "libevent-$LIBEVENT_VERSION.tar.gz" \
-            && cd "libevent-$LIBEVENT_VERSION" \
-            && ./configure --prefix="$le" --disable-shared --enable-static --disable-openssl --disable-samples \
-            && make -j"$JOBS" && make install) > "$logs/libevent.log" 2>&1 \
-            || die "libevent build failed, see $logs/libevent.log"
+# Point $BIN/<name> at <target>; a different existing file is moved to $BIN/.bak.<time>/.
+link_bin() { # <target> <name>
+    local dst="$BIN/$2"
+    [[ -L "$dst" && "$(readlink "$dst")" == "$1" ]] && return 0
+    if [[ -e "$dst" || -L "$dst" ]]; then
+        mkdir -p "$BIN/.bak.$TS" && mv "$dst" "$BIN/.bak.$TS/"
+        log "moved old $dst to $BIN/.bak.$TS/"
     fi
-    log "building tmux $TMUX_VERSION"
-    fetch "https://github.com/tmux/tmux/releases/download/$TMUX_VERSION/tmux-$TMUX_VERSION.tar.gz" "$SRC/tmux-$TMUX_VERSION.tar.gz"
-    (cd "$SRC" && rm -rf "tmux-$TMUX_VERSION" && tar xzf "tmux-$TMUX_VERSION.tar.gz" && cd "tmux-$TMUX_VERSION" \
-        && PKG_CONFIG_PATH="$le/lib/pkgconfig" ./configure --prefix="$PREFIX" CFLAGS="-I$le/include" LDFLAGS="-L$le/lib" \
-        && make -j"$JOBS" && make install) > "$logs/tmux.log" 2>&1 \
-        || die "tmux build failed, see $logs/tmux.log"
-    installed_ok tmux "$TMUX_VERSION" || die "tmux does not run"
-}
-
-install_tree_sitter() {
-    local ver="$TREE_SITTER_VERSION"
-    if installed_ok tree-sitter "$ver"; then log "tree-sitter $ver already installed"; return 0; fi
-    log "installing tree-sitter CLI $ver"
-    local gz="$SRC/tree-sitter-$ver-linux-x64.gz" tmp="$SRC/.tree-sitter-$ver"
-    fetch "https://github.com/tree-sitter/tree-sitter/releases/download/v$ver/tree-sitter-linux-x64.gz" "$gz"
-    gunzip -c "$gz" > "$tmp" && chmod +x "$tmp"
-    if "$tmp" --version >/dev/null 2>&1; then
-        mv "$tmp" "$BIN/tree-sitter"
-    else
-        rm -f "$tmp"
-        command -v cargo >/dev/null || { warn "prebuilt tree-sitter does not run (glibc) and cargo is missing; skipped"; return 0; }
-        log "prebuilt binary needs a newer glibc; building with cargo (slow, -j $JOBS)"
-        mkdir -p "$SRC/logs"
-        CARGO_TARGET_DIR="$SRC/tree-sitter-target" cargo install tree-sitter-cli --version "$ver" --locked \
-            -j "$JOBS" --root "$PREFIX" > "$SRC/logs/tree-sitter.log" 2>&1 \
-            || { warn "cargo build failed (needs rustc >= 1.84), see $SRC/logs/tree-sitter.log"; return 0; }
-    fi
-    installed_ok tree-sitter "$ver" || warn "tree-sitter installed but does not report $ver"
-}
-
-install_fancy_cat() {
-    if [[ -x "$BIN/fancy-cat" ]]; then log "fancy-cat present: $("$BIN/fancy-cat" --version 2>&1 | head -n1)"; return 0; fi
-    if [[ -n "${FANCY_CAT_BIN:-}" && -f "$FANCY_CAT_BIN" ]]; then
-        install -m 755 "$FANCY_CAT_BIN" "$BIN/fancy-cat"; log "fancy-cat installed from $FANCY_CAT_BIN"; return 0
-    fi
-    warn "fancy-cat not installed: build a static binary on a desktop with scripts/build-fancy-cat.sh --scp <host>"
+    ln -s "$1" "$dst"
 }
 
 step_tools() {
-    need curl; need tar; need unzip
-    mkdir -p "$BIN" "$SRC"
-    local gh=https://github.com
-    install_release "$RG_VERSION" "$gh/BurntSushi/ripgrep/releases/download/$RG_VERSION/ripgrep-$RG_VERSION-x86_64-unknown-linux-musl.tar.gz" rg
-    install_release "$FD_VERSION" "$gh/sharkdp/fd/releases/download/$FD_VERSION/fd-$FD_VERSION-x86_64-unknown-linux-musl.tar.gz" fd
-    install_release "$FZF_VERSION" "$gh/junegunn/fzf/releases/download/v$FZF_VERSION/fzf-$FZF_VERSION-linux_amd64.tar.gz" fzf
-    install_release "$YAZI_VERSION" "$gh/sxyazi/yazi/releases/download/$YAZI_VERSION/yazi-x86_64-unknown-linux-musl.zip" yazi ya
-    install_release "$LAZYGIT_VERSION" "$gh/jesseduffield/lazygit/releases/download/v$LAZYGIT_VERSION/lazygit_${LAZYGIT_VERSION}_Linux_x86_64.tar.gz" lazygit
-    install_release "$STARSHIP_VERSION" "$gh/starship/starship/releases/download/$STARSHIP_VERSION/starship-x86_64-unknown-linux-musl.tar.gz" starship
-    install_release "$DIFFT_VERSION" "$gh/Wilfred/difftastic/releases/download/$DIFFT_VERSION/difft-$DIFFT_VERSION-x86_64-unknown-linux-musl.tar.gz" difft
-    install_release "$KITTEN_VERSION" "$gh/kovidgoyal/kitty/releases/download/$KITTEN_VERSION/kitten-linux-amd64" kitten
-    install_nvim
-    install_tmux
-    install_tree_sitter
-    install_fancy_cat
+    need curl
+    mkdir -p "$BIN" "$LOGS"
+    local mm="$BIN/micromamba"
+    if [[ ! -x "$mm" ]] || ! "$mm" --version 2>/dev/null | grep -qF "${MICROMAMBA_VERSION%-*}"; then
+        log "installing micromamba $MICROMAMBA_VERSION"
+        download "https://github.com/mamba-org/micromamba-releases/releases/download/$MICROMAMBA_VERSION/micromamba-linux-64" "$mm"
+    fi
+    local action=create
+    [[ -d "$ENV_DIR/conda-meta" ]] && action=install
+    log "micromamba $action -p $ENV_DIR -f env.yml (log: $LOGS/micromamba.log)"
+    "$mm" "$action" -y -q -p "$ENV_DIR" -f "$REPO/env.yml" > "$LOGS/micromamba.log" 2>&1 \
+        || die "micromamba $action failed, see $LOGS/micromamba.log"
+    "$mm" clean -a -y -q >/dev/null 2>&1 || true   # drop the package cache: ~120M, thousands of files
+    local b
+    for b in "${ENV_BINS[@]}"; do
+        [[ -x "$ENV_DIR/bin/$b" ]] || { warn "$b not found in $ENV_DIR/bin"; continue; }
+        link_bin "$ENV_DIR/bin/$b" "$b"
+    done
+    log "linked ${ENV_BINS[*]} into $BIN"
+
+    # kitten is a static Go binary; conda-forge's kitty package pulls in the whole GUI app.
+    if ! "$BIN/kitten" --version 2>/dev/null | grep -qF "$KITTEN_VERSION"; then
+        log "installing kitten $KITTEN_VERSION"
+        download "https://github.com/kovidgoyal/kitty/releases/download/v$KITTEN_VERSION/kitten-linux-amd64" "$BIN/kitten"
+    fi
+    if [[ ! -x "$BIN/fancy-cat" ]]; then
+        warn "fancy-cat missing: build a static binary on a desktop with scripts/build-fancy-cat.sh --scp <host>"
+    fi
+}
+
+# Upgrade every package in the env to the newest conda-forge build (not run by default).
+step_update() {
+    [[ -d "$ENV_DIR/conda-meta" ]] || die "no env at $ENV_DIR; run tools first"
+    log "micromamba update --all -p $ENV_DIR"
+    "$BIN/micromamba" update -y -q --all -p "$ENV_DIR"
+    "$BIN/micromamba" clean -a -y -q >/dev/null 2>&1 || true
 }
 
 clone_if_missing() { # <url> <dir>
@@ -146,7 +87,7 @@ clone_if_missing() { # <url> <dir>
 }
 
 step_zsh() {
-    need git; need zsh
+    need git; need zsh   # zsh comes from the tools step
     # Clone instead of running the oh-my-zsh installer, which would rewrite ~/.zshrc and call chsh.
     clone_if_missing https://github.com/ohmyzsh/ohmyzsh.git "$HOME/.oh-my-zsh"
     local p="$HOME/.oh-my-zsh/custom/plugins"
@@ -181,13 +122,16 @@ step_shell() {
     [[ -f "$f" ]] || f="$HOME/.bash_profile"
     if [[ -f "$f" ]] && grep -qE 'exec .*zsh' "$f"; then log "zsh switch already in $f"; return 0; fi
     [[ -f "$f" ]] && cp -p "$f" "$f.bak.$TS"
-    cat >> "$f" <<'EOF'
+    # $BIN is expanded now: PATH in ~/.bash_profile may not contain it yet.
+    cat >> "$f" <<EOF
 
 # >>> dotfileForServer: interactive login -> zsh >>>
 # Non-interactive sessions (scp/sftp/sshfs/ssh cmd, batch jobs) stay in bash.
-if [[ $- == *i* && -t 0 && -z ${ZSH_VERSION:-} ]] && command -v zsh >/dev/null 2>&1; then
-    exec "$(command -v zsh)" -l
+_zsh="$BIN/zsh"; [[ -x \$_zsh ]] || _zsh="\$(command -v zsh)"
+if [[ \$- == *i* && -t 0 && -z \${ZSH_VERSION:-} && -n \$_zsh ]]; then
+    exec "\$_zsh" -l
 fi
+unset _zsh
 # <<< dotfileForServer <<<
 EOF
     log "added zsh switch to $f"
@@ -201,10 +145,10 @@ step_yazi() {
 
 step_nvim() {
     command -v nvim >/dev/null || { warn "nvim not found; run tools first"; return 0; }
-    mkdir -p "$SRC/logs"
-    log "syncing LazyVim plugins (headless, log: $SRC/logs/nvim-sync.log)"
-    nvim --headless "+Lazy! sync" +qa > "$SRC/logs/nvim-sync.log" 2>&1 \
-        || warn "Lazy sync reported errors, see $SRC/logs/nvim-sync.log"
+    mkdir -p "$LOGS"
+    log "syncing LazyVim plugins (headless, log: $LOGS/nvim-sync.log)"
+    nvim --headless "+Lazy! sync" +qa > "$LOGS/nvim-sync.log" 2>&1 \
+        || warn "Lazy sync reported errors, see $LOGS/nvim-sync.log"
     if command -v tree-sitter >/dev/null; then
         log "installing treesitter parsers (max_jobs=$JOBS)"
         nvim --headless "+lua local l = LazyVim.opts('nvim-treesitter').ensure_installed; \
@@ -222,8 +166,8 @@ main() {
     local s
     for s in "${steps[@]}"; do
         case "$s" in
-            tools|zsh|link|shell|yazi|nvim) "step_$s" ;;
-            *) die "unknown step: $s (tools zsh link shell yazi nvim)" ;;
+            tools|update|zsh|link|shell|yazi|nvim) "step_$s" ;;
+            *) die "unknown step: $s (tools update zsh link shell yazi nvim)" ;;
         esac
     done
     log "done: ${steps[*]}"
