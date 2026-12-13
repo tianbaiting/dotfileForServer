@@ -136,5 +136,17 @@ function yy() {
   rm -f -- "$tmp"
 }
 
+# ---------------------------------------------------------------- kitty images
+# kitten icat notices tmux only through $TMUX and wraps for one layer at most;
+# kitty-tmux-depth also counts a local tmux seen through ssh ($TERM=tmux-*).
+function icat() {
+  case "$(kitty-tmux-depth)" in
+    0) kitten icat "$@" ;;
+    1) kitten icat --passthrough=tmux "$@" ;;
+    *) print -u2 "icat: kitten icat cannot pass through nested tmux; PDFs work with fancy-cat"
+       return 1 ;;
+  esac
+}
+
 # Host-specific overrides last.
 [[ -r "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"

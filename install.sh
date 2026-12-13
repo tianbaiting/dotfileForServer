@@ -113,6 +113,7 @@ step_link() {
     link_one config/lazygit/config.yml "$HOME/.config/lazygit/config.yml"
     link_one config/yazi            "$HOME/.config/yazi"
     link_one config/nvim            "$HOME/.config/nvim"
+    link_one bin/kitty-tmux-depth   "$BIN/kitty-tmux-depth"
 }
 
 # Make interactive bash logins switch to zsh (no chsh: server accounts are often managed centrally).

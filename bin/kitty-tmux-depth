@@ -1,0 +1,28 @@
+#!/bin/sh
+# Print how many tmux layers sit between this shell and the outer terminal (0-2).
+# kitty graphics commands must be wrapped in tmux passthrough once per layer.
+#
+#   inside tmux ($TMUX): 1, plus 1 when the tmux client's terminal is tmux/screen
+#   outside tmux:        1 when $TERM is tmux/screen (ssh from a local tmux pane)
+#
+# KITTY_TMUX_DEPTH=<n> overrides the count (fancy-cat reads the same variable).
+# --kitty: print nothing; exit 0 only when the outer terminal is known to be kitty.
+
+is_mux() { case $1 in tmux*|screen*) return 0 ;; esac; return 1; }
+
+client_term() { [ -n "$TMUX" ] && tmux display-message -p '#{client_termname}' 2>/dev/null; }
+
+if [ "$1" = --kitty ]; then
+    [ -n "$KITTY_WINDOW_ID" ] || [ "$TERM" = xterm-kitty ] || [ "$(client_term)" = xterm-kitty ]
+    exit
+fi
+
+if [ -n "$KITTY_TMUX_DEPTH" ]; then
+    echo "$KITTY_TMUX_DEPTH"
+elif [ -n "$TMUX" ]; then
+    if is_mux "$(client_term)"; then echo 2; else echo 1; fi
+elif is_mux "$TERM"; then
+    echo 1
+else
+    echo 0
+fi
