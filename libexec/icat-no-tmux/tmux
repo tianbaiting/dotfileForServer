@@ -1,0 +1,6 @@
+#!/bin/sh
+# Put first on PATH for `kitten icat --passthrough=tmux` when this host runs no
+# tmux (the tmux is on the machine we ssh'd from): icat asks tmux whether
+# passthrough is allowed and fails without a server, so answer for it.
+case "$*" in *allow-passthrough*) echo "allow-passthrough on" ;; esac
+exit 0

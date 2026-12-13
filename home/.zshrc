@@ -139,10 +139,17 @@ function yy() {
 # ---------------------------------------------------------------- kitty images
 # kitten icat notices tmux only through $TMUX and wraps for one layer at most;
 # kitty-tmux-depth also counts a local tmux seen through ssh ($TERM=tmux-*).
+# --passthrough=tmux queries a tmux server, which this host lacks in that case:
+# libexec/icat-no-tmux/tmux answers for it.
+_dfs_icat_no_tmux="${${(%):-%N}:A:h:h}/libexec/icat-no-tmux"
 function icat() {
   case "$(kitty-tmux-depth)" in
     0) kitten icat "$@" ;;
-    1) kitten icat --passthrough=tmux "$@" ;;
+    1) if [[ -n $TMUX ]]; then
+         kitten icat --passthrough=tmux "$@"
+       else
+         PATH="$_dfs_icat_no_tmux:$PATH" kitten icat --passthrough=tmux "$@"
+       fi ;;
     *) print -u2 "icat: kitten icat cannot pass through nested tmux; PDFs work with fancy-cat"
        return 1 ;;
   esac
